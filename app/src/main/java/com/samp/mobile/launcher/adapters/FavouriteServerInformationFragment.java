@@ -183,7 +183,6 @@ public class FavouriteServerInformationFragment extends Dialog {
                     act.finish();
                     dismiss();
                 }
-                }
             }
         });
 
