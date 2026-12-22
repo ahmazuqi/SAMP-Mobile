@@ -172,27 +172,17 @@ public class FavouriteServerInformationFragment extends Dialog {
                     }
                 }
 
-                File file1 = new File(act.getExternalFilesDir(null) + "/Text/american.dxt");
-                if(!file1.exists())
-                {
-                    File file2 = new File(act.getExternalFilesDir(null) + "/Textures/fonts/RussianFont.png");
-                    if(!file2.exists())
-                    {
-                        Toast.makeText(act, "Some important files in your modified data are missing, such as \"Text\" and \"Textures\"" +
-                                "Please, fix it and after try again. ( You can get that files in my discord channel )", Toast.LENGTH_LONG).show();
-
-                        dismiss();
-                    }
-                    else {
-                        act.startActivity(new Intent(act, SAMP.class));
-                        act.finish();
-                        dismiss();
-                    }
-                }
-                else {
+                File file1 = new File(act.getExternalFilesDir(null), "gamedata.ready");
+                if (!file1.exists()) {
+                    Toast.makeText(act,
+                            "Game data belum didownload. Mohon tunggu hingga download selesai lalu coba lagi.",
+                            Toast.LENGTH_LONG).show();
+                    dismiss();
+                } else {
                     act.startActivity(new Intent(act, SAMP.class));
                     act.finish();
                     dismiss();
+                }
                 }
             }
         });
