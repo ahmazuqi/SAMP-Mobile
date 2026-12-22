@@ -53,8 +53,12 @@ public class UpdateService extends Service {
     // }
     // Bump "gamedata_version" on the server to force all clients to
     // re-download game data automatically on next launch.
+    //
+    // For GitHub Releases, host client_config.json at a stable URL.
+    // Recommended: use a "latest" release or a raw GitHub file.
+    // Example: https://github.com/USER/REPO/releases/latest/download/client_config.json
     // -----------------------------------------------------------------------
-    private static final String CONFIG_URL   = "https://samp-mobile.shop/client_config.json";
+    private static final String CONFIG_URL   = "https://github.com/ahmazuqi/SAMP-Mobile/releases/latest/download/client_config.json";
     private static final String ZIP_FILENAME = "gamedata.zip";
     private static final String SENTINEL     = "gamedata.ready";
     private static final String PREFS_NAME   = "com.samp.mobile";
@@ -276,7 +280,33 @@ public class UpdateService extends Service {
     }
 
     // -----------------------------------------------------------------------
-    // Unzip helper — extracts into destDir preserving internal paths
+    // Files to skip during extraction (runtime-generated, should not overwrite)
+    // -----------------------------------------------------------------------
+    private static final String[] SKIP_FILES = {
+        "samp_log.txt",
+        "gta_sa.set",
+        "gtasatelem.set",
+        "SAMP/svlog.txt",
+        "SAMP/favorites.json",
+        "SAMP/sampvoice/svconfig.ini",
+        "crashhandler/crash.log",
+        "CINFO.BIN",
+        "stream.ini"
+    };
+
+    private boolean shouldSkip(String entryName) {
+        // Skip the entire storage/ subtree (wrong path, leftover from PC backup)
+        if (entryName.startsWith("storage/")) return true;
+        // Skip runtime files
+        for (String skip : SKIP_FILES) {
+            if (entryName.equalsIgnoreCase(skip)) return true;
+        }
+        return false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Unzip helper — extracts into destDir preserving internal paths.
+    // All path separators are normalised to File.separator for Android.
     // -----------------------------------------------------------------------
     private boolean extractZip(File zipFile, File destDir) {
         try (ZipInputStream zis = new ZipInputStream(
@@ -286,12 +316,24 @@ public class UpdateService extends Service {
             byte[] buffer = new byte[65536];
 
             while ((entry = zis.getNextEntry()) != null) {
-                File outFile = new File(destDir, entry.getName());
+                String entryName = entry.getName()
+                        .replace('\\', '/')   // normalise backslash → forward slash
+                        .replaceAll("/+", "/"); // remove double slashes
+
+                // Skip unwanted files/folders
+                if (shouldSkip(entryName)) {
+                    zis.closeEntry();
+                    continue;
+                }
+
+                // Replace forward slash with platform separator for File API
+                String localPath = entryName.replace('/', File.separatorChar);
+                File outFile = new File(destDir, localPath);
 
                 // Guard against zip-slip
                 if (!outFile.getCanonicalPath().startsWith(
                         destDir.getCanonicalPath() + File.separator)) {
-                    Log.w("UpdateService", "Skipping unsafe entry: " + entry.getName());
+                    Log.w("UpdateService", "Skipping unsafe entry: " + entryName);
                     zis.closeEntry();
                     continue;
                 }
@@ -314,7 +356,7 @@ public class UpdateService extends Service {
                 msg.getData().putString("status",
                         UpdateActivity.UpdateStatus.DownloadGameData.name());
                 msg.getData().putBoolean("withProgress", false);
-                msg.getData().putString("filename", entry.getName());
+                msg.getData().putString("filename", entryName);
                 msg.replyTo = mMessenger;
                 trySend(mActivityMessenger, msg);
             }
