@@ -253,20 +253,26 @@ public class UpdateService extends Service {
                     @Override
                     public void onDownloadComplete() {
                         mDownloadingStatus = false;
-                        // notify "extracting"
-                        sendStatusText("Extracting game data...");
-                        boolean ok = extractZip(zipFile, destDir);
-                        if (ok) {
-                            zipFile.delete();
-                            Log.d("UpdateService", "zip extracted OK, version=" + mGameDataVersion);
-                        } else {
-                            Log.e("UpdateService", "zip extract failed");
-                        }
-                        // tell activity we are done
-                        Message obtain = Message.obtain(mInHandler, 1);
-                        obtain.getData().putBoolean("status", true);
-                        obtain.replyTo = mMessenger;
-                        trySend(mActivityMessenger, obtain);
+                        sendStatusText("Mengekstrak data game...");
+                        // Run extract on a separate thread to avoid ANR
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                boolean ok = extractZip(zipFile, destDir);
+                                if (ok) {
+                                    zipFile.delete();
+                                    Log.d("UpdateService", "zip extracted OK, version=" + mGameDataVersion);
+                                } else {
+                                    Log.e("UpdateService", "zip extract failed, will retry on next launch");
+                                    // Delete partial sentinel so next launch re-downloads
+                                    new File(destDir, SENTINEL).delete();
+                                }
+                                Message obtain = Message.obtain(mInHandler, 1);
+                                obtain.getData().putBoolean("status", true);
+                                obtain.replyTo = mMessenger;
+                                trySend(mActivityMessenger, obtain);
+                            }
+                        }).start();
                     }
 
                     @Override
@@ -284,8 +290,7 @@ public class UpdateService extends Service {
     // -----------------------------------------------------------------------
     private static final String[] SKIP_FILES = {
         "samp_log.txt",
-        "gta_sa.set",
-        "gtasatelem.set",
+        // gta_sa.set and gtasatelem.set are needed by the engine — do NOT skip
         "SAMP/svlog.txt",
         "SAMP/favorites.json",
         "SAMP/sampvoice/svconfig.ini",
