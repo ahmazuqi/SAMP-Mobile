@@ -29,6 +29,17 @@ android {
     packaging {
         jniLibs {
             excludes.add("META-INF/*")
+            // libbass.so / libbass_fx.so / libbass_ssl.so are linked by CMake and
+            // also present in vendor/bass/libs/<abi>. Prefer the CMake-output copy.
+            pickFirsts.add("lib/arm64-v8a/libbass.so")
+            pickFirsts.add("lib/arm64-v8a/libbass_fx.so")
+            pickFirsts.add("lib/arm64-v8a/libbass_ssl.so")
+            pickFirsts.add("lib/armeabi-v7a/libbass.so")
+            pickFirsts.add("lib/armeabi-v7a/libbass_fx.so")
+            pickFirsts.add("lib/armeabi-v7a/libbass_ssl.so")
+            // GlossHook is also linked by CMake
+            pickFirsts.add("lib/arm64-v8a/libGlossHook.so")
+            pickFirsts.add("lib/armeabi-v7a/libGlossHook.so")
         }
         resources {
             excludes.add("META-INF/*")
