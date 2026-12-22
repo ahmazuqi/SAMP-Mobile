@@ -2,6 +2,7 @@ package com.samp.mobile.launcher;
 
 import android.app.Service;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Handler;
@@ -46,12 +47,18 @@ public class UpdateService extends Service {
     //   "client_config": {
     //     "version_code": 105,
     //     "url_launcher": "https://your-server/update.apk",
-    //     "url_gamedata_zip": "https://your-server/gamedata.zip"
+    //     "url_gamedata_zip": "https://your-server/gamedata.zip",
+    //     "gamedata_version": 1
     //   }
     // }
+    // Bump "gamedata_version" on the server to force all clients to
+    // re-download game data automatically on next launch.
     // -----------------------------------------------------------------------
     private static final String CONFIG_URL   = "https://samp-mobile.shop/client_config.json";
     private static final String ZIP_FILENAME = "gamedata.zip";
+    private static final String SENTINEL     = "gamedata.ready";
+    private static final String PREFS_NAME   = "com.samp.mobile";
+    private static final String PREF_GD_VER  = "gamedata_version";
 
     Messenger mMessenger;
     Messenger mActivityMessenger;
@@ -63,6 +70,7 @@ public class UpdateService extends Service {
     public String  mUpdateGameURL      = "";
     public String  mGameDataZipURL     = "";
     public int     mUpdateVersion;
+    public int     mGameDataVersion    = 0; // server-supplied gamedata version
 
     @Override
     public void onCreate() {
@@ -137,6 +145,8 @@ public class UpdateService extends Service {
                                         // Legacy: treat the value as a direct zip URL
                                         mGameDataZipURL = cfg.getString("url_cache_files");
                                     }
+                                    // gamedata_version — bump on server to force re-download
+                                    mGameDataVersion = cfg.optInt("gamedata_version", 1);
 
                                     if (isGameUpdateExists()) {
                                         mGameStatus = UpdateActivity.GameStatus.GameUpdateRequired;
@@ -244,7 +254,7 @@ public class UpdateService extends Service {
                         boolean ok = extractZip(zipFile, destDir);
                         if (ok) {
                             zipFile.delete();
-                            Log.d("UpdateService", "zip extracted OK");
+                            Log.d("UpdateService", "zip extracted OK, version=" + mGameDataVersion);
                         } else {
                             Log.e("UpdateService", "zip extract failed");
                         }
@@ -313,6 +323,8 @@ public class UpdateService extends Service {
                     new File(destDir, "gamedata.ready"))) {
                 fos.write(1);
             }
+            // Mark game data as ready with current version
+            markGameDataReady();
             return true;
         } catch (IOException e) {
             e.printStackTrace();
@@ -372,13 +384,37 @@ public class UpdateService extends Service {
     // -----------------------------------------------------------------------
 
     /**
-     * Check whether game data is already present.
-     * We use a sentinel file "gamedata.ready" written after a successful
-     * extraction — delete this file to force a re-download.
+     * Returns true if game data is already downloaded AND matches the
+     * server's gamedata_version. If the server bumps the version, this
+     * returns false and the client re-downloads automatically.
      */
     private boolean isGameDataPresent() {
-        File sentinel = new File(getExternalFilesDir(null), "gamedata.ready");
-        return sentinel.exists();
+        File sentinel = new File(getExternalFilesDir(null), SENTINEL);
+        if (!sentinel.exists()) return false;
+        // Check stored version against server version
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        int localVersion = prefs.getInt(PREF_GD_VER, -1);
+        boolean upToDate = (localVersion == mGameDataVersion);
+        if (!upToDate) {
+            Log.d("UpdateService", "gamedata version mismatch: local="
+                    + localVersion + " server=" + mGameDataVersion + " → re-download");
+        }
+        return upToDate;
+    }
+
+    /** Call this after successful extraction to record the current version. */
+    private void markGameDataReady() {
+        try (FileOutputStream fos = new FileOutputStream(
+                new File(getExternalFilesDir(null), SENTINEL))) {
+            fos.write(1);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putInt(PREF_GD_VER, mGameDataVersion)
+                .apply();
+        Log.d("UpdateService", "gamedata marked ready at version " + mGameDataVersion);
     }
 
     public boolean isGameUpdateExists() {
