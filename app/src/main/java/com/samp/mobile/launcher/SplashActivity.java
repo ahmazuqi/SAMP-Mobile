@@ -78,8 +78,8 @@ public class SplashActivity extends AppCompatActivity {
         if(!SignatureChecker.isSignatureValid(this, getPackageName()))
         {
             ((TextView)findViewById(R.id.launcher_orig_text)).setText("Using not original launcher");
+            // Note: continue anyway, signature check disabled for custom builds
         }
-        else {
             Config.currentContext = this;
 
             prefs = getSharedPreferences("com.samp.mobile", MODE_PRIVATE);
@@ -152,7 +152,6 @@ public class SplashActivity extends AppCompatActivity {
             GLSurfaceView mGlSurfaceView = new GLSurfaceView(this);
             mGlSurfaceView.setRenderer(mGlRenderer);
             gpuLayout.addView(mGlSurfaceView);
-        }
     }
 
     public class IncomingHandler extends Handler {
@@ -285,7 +284,7 @@ public class SplashActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
 
-        if (prefs.getBoolean("firstrun", true)) {
+        if (prefs != null && prefs.getBoolean("firstrun", true)) {
             new SharedPreferenceCore().setInt(getApplicationContext(), "FPS_LIMIT", 60);
             new SharedPreferenceCore().setInt(getApplicationContext(), "MESSAGE_COUNT", 6);
             new SharedPreferenceCore().setBoolean(getApplicationContext(), "AIM", false);
