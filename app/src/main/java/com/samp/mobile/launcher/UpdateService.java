@@ -24,51 +24,57 @@ import com.downloader.PRDownloader;
 import com.downloader.PRDownloaderConfig;
 import com.downloader.Progress;
 import com.joom.paranoid.Obfuscate;
-import com.samp.mobile.launcher.data.FilesData;
-import com.samp.mobile.launcher.util.Util;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
+import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.MalformedURLException;
-import java.net.URL;
-import java.util.ArrayList;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
 @Obfuscate
 public class UpdateService extends Service {
+
+    // -----------------------------------------------------------------------
+    // Change these two URLs to point at your own server.
+    // client_config.json format:
+    // {
+    //   "client_config": {
+    //     "version_code": 105,
+    //     "url_launcher": "https://your-server/update.apk",
+    //     "url_gamedata_zip": "https://your-server/gamedata.zip"
+    //   }
+    // }
+    // -----------------------------------------------------------------------
+    private static final String CONFIG_URL   = "https://samp-mobile.shop/client_config.json";
+    private static final String ZIP_FILENAME = "gamedata.zip";
 
     Messenger mMessenger;
     Messenger mActivityMessenger;
     IncomingHandler mInHandler;
 
-    public UpdateActivity.GameStatus mGameStatus = UpdateActivity.GameStatus.Unknown;
+    public UpdateActivity.GameStatus  mGameStatus   = UpdateActivity.GameStatus.Unknown;
     public UpdateActivity.UpdateStatus mUpdateStatus = UpdateActivity.UpdateStatus.Undefined;
-
-    public boolean mDownloadingStatus = false;
-
-    public long mUpdateGameDataSize = 0;
-    public long mUpdateGameDataSizeUpdated = 0;
-    public String mUpdateGameURL = "";
-    public int mUpdateVersion;
-
-    public ArrayList<String> mUpdateFiles;
-    public ArrayList<String> mUpdateFilesName;
-    public ArrayList<Long> mUpdateFilesSize;
-
-    public int mGpuType = 0;
+    public boolean mDownloadingStatus  = false;
+    public String  mUpdateGameURL      = "";
+    public String  mGameDataZipURL     = "";
+    public int     mUpdateVersion;
 
     @Override
     public void onCreate() {
         super.onCreate();
         HandlerThread handlerThread = new HandlerThread("ServiceStartArguments", 10);
         handlerThread.start();
-        PRDownloader.initialize(getApplicationContext(), PRDownloaderConfig.newBuilder().setDatabaseEnabled(true).setReadTimeout(30000).setConnectTimeout(30000).build());
+        PRDownloader.initialize(getApplicationContext(),
+                PRDownloaderConfig.newBuilder()
+                        .setDatabaseEnabled(true)
+                        .setReadTimeout(30000)
+                        .setConnectTimeout(30000)
+                        .build());
         mInHandler = new IncomingHandler(handlerThread.getLooper());
         mMessenger = new Messenger(mInHandler);
     }
@@ -78,483 +84,343 @@ public class UpdateService extends Service {
         return mMessenger.getBinder();
     }
 
+    // -----------------------------------------------------------------------
+    // Message handler
+    // -----------------------------------------------------------------------
     class IncomingHandler extends Handler {
-        public IncomingHandler(Looper looper) {
-            super(looper);
-        }
+        public IncomingHandler(Looper looper) { super(looper); }
 
         @Override
         public void handleMessage(Message msg) {
             mActivityMessenger = msg.replyTo;
-            Message obtain = null;
-            Messenger messenger = null;
             if (msg.what == 0) {
-                mGpuType = msg.getData().getInt("gputype");
-                if(mGpuType == 0)
-                {
-                    Log.e("x1y2z", "GPU not found");
-                    return;
-                }
                 startUpdating();
             } else if (msg.what == 1) {
                 startGameUpdateChecking();
-            } else if(msg.what == 2) {
+            } else if (msg.what == 2) {
                 updateGame();
             } else if (msg.what == 4) {
-                obtain = Message.obtain(mInHandler, 4);
+                Message obtain = Message.obtain(mInHandler, 4);
                 obtain.getData().putString("status", mUpdateStatus.name());
-                UpdateService updateService = UpdateService.this;
-                obtain.replyTo = updateService.mMessenger;
-                messenger = updateService.mActivityMessenger;
-                try {
-                    messenger.send(obtain);
-                } catch (RemoteException e5) {
-                    e5.printStackTrace();
-                }
-            } else if (msg.what == 5) {
-                obtain = Message.obtain(mInHandler, 5);
-                obtain.getData().putString("status", mGameStatus.name());
                 obtain.replyTo = mMessenger;
-                try {
-                    mActivityMessenger.send(obtain);
-                } catch (RemoteException e5) {
-                    e5.printStackTrace();
-                }
-
-            } else if (msg.what == 7) {
-                mGpuType = msg.getData().getInt("gputype");
-                if(mGpuType == 0)
-                {
-                    Log.e("x1y2z", "GPU not found");
-                    return;
-                }
-                startUpdating();
-            }
-
-        }
-    }
-
-    void startUpdating()
-    {
-        setUpdateStatus(UpdateActivity.UpdateStatus.CheckUpdate);
-        Volley.newRequestQueue(getApplicationContext()).add(new StringRequest("https://samp-mobile.shop/client_config.json", new Response.Listener<String>() {
-            @Override
-            public void onResponse(String response) {
-                try {
-                    mUpdateFiles = new ArrayList<>();
-                    mUpdateFilesName = new ArrayList<>();
-                    mUpdateFilesSize = new ArrayList<>();
-
-                    JSONObject jSONObject = new JSONObject(response).getJSONObject("client_config");
-                    mUpdateVersion = jSONObject.getInt("version_code");
-                    mUpdateGameURL = jSONObject.getString("url_launcher");
-
-                    String string = jSONObject.getString("url_cache_files");
-
-                    getFilesInfo(string);
-
-                    if (!isGameUpdateExists()) {
-                        if (mUpdateFiles.isEmpty()) {
-                            mGameStatus = UpdateActivity.GameStatus.Updated;
-                        }
-                        else {
-                            mGameStatus = UpdateActivity.GameStatus.UpdateRequired;
-                        }
-                    }
-                    else {
-                        mGameStatus = UpdateActivity.GameStatus.GameUpdateRequired;
-                    }
-
-                    setUpdateStatus(UpdateActivity.UpdateStatus.Undefined);
-
-                } catch (JSONException e) {
-                    e.printStackTrace();
-                }
-            }
-        }, new Response.ErrorListener() {
-            @Override
-            public void onErrorResponse(VolleyError error) {
-                Log.d("x1y2z", "error " + error.toString());
-                mGameStatus = UpdateActivity.GameStatus.Unknown;
+                trySend(mActivityMessenger, obtain);
+            } else if (msg.what == 5) {
                 Message obtain = Message.obtain(mInHandler, 5);
                 obtain.getData().putString("status", mGameStatus.name());
                 obtain.replyTo = mMessenger;
-                Messenger messenger = mActivityMessenger;
-                if (messenger != null) {
-                    try {
-                        messenger.send(obtain);
-                    } catch (RemoteException e5) {
-                        e5.printStackTrace();
-                    }
-                }
-
-            }
-        }));
-    }
-
-    public void getFilesInfo(String response) throws JSONException {
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                HttpURLConnection connection = null;
-                BufferedReader reader = null;
-
-                try {
-                    URL url = new URL(response);
-                    connection = (HttpURLConnection) url.openConnection();
-                    connection.connect();
-
-
-                    InputStream stream = connection.getInputStream();
-
-                    reader = new BufferedReader(new InputStreamReader(stream));
-
-                    StringBuffer buffer = new StringBuffer();
-                    String line = "";
-
-                    while ((line = reader.readLine()) != null) {
-                        buffer.append(line+"\n");
-
-                    }
-
-                    Util.responseFiles = buffer.toString();
-                    Util.responseFilesInt = 1;
-
-
-                } catch (MalformedURLException e) {
-                    e.printStackTrace();
-                    Util.responseFilesInt = 2;
-                } catch (IOException e) {
-                    e.printStackTrace();
-                    Util.responseFilesInt = 2;
-                }
-            }
-        }).start();
-        int i5;
-        while (true) {
-            i5 = Util.responseFilesInt;
-            if (i5 != 0) {
-                break;
-            }
-            try {
-                Thread.sleep(30);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
+                trySend(mActivityMessenger, obtain);
+            } else if (msg.what == 7) {
+                startUpdating();
             }
         }
+    }
 
-        if(i5 == 2) return;
+    // -----------------------------------------------------------------------
+    // Step 1: fetch config JSON
+    // -----------------------------------------------------------------------
+    void startUpdating() {
+        setUpdateStatus(UpdateActivity.UpdateStatus.CheckUpdate);
+        Volley.newRequestQueue(getApplicationContext()).add(
+                new StringRequest(CONFIG_URL,
+                        new Response.Listener<String>() {
+                            @Override
+                            public void onResponse(String response) {
+                                try {
+                                    JSONObject cfg = new JSONObject(response)
+                                            .getJSONObject("client_config");
+                                    mUpdateVersion   = cfg.getInt("version_code");
+                                    mUpdateGameURL   = cfg.getString("url_launcher");
+                                    // Support both old key and new key
+                                    if (cfg.has("url_gamedata_zip")) {
+                                        mGameDataZipURL = cfg.getString("url_gamedata_zip");
+                                    } else if (cfg.has("url_cache_files")) {
+                                        // Legacy: treat the value as a direct zip URL
+                                        mGameDataZipURL = cfg.getString("url_cache_files");
+                                    }
 
-        Log.d("x1y2z", "Info: " + Util.responseFiles);
-        JSONObject jsonObject = new JSONObject(Util.responseFiles);
-        JSONArray jsonArray = jsonObject.getJSONArray("files");
-        Log.d("x1y2z", "Length: " + jsonArray.length());
-        for(int i = 0; i<jsonArray.length(); i++) {
-            FilesData fileData = new FilesData(jsonArray.getJSONObject(i).getString("name"), jsonArray.getJSONObject(i).getLong("size"), jsonArray.getJSONObject(i).getString("path"), jsonArray.getJSONObject(i).getString("url"));
-            if (!fileData.getName().equals("samp_log.txt") && !fileData.getName().equals("svlog.txt") && !fileData.getName().equals("gtasatelem.set")) {
-                if (!fileData.getName().equals("GTASAMP10.b") && !fileData.getName().equals(".htaccess")) {
-                    if (!fileData.getName().equals("gta_sa.set")) {
-                        if (!fileData.getName().equals("settings.ini")) {
-                            String str = getExternalFilesDir(null) + "/";
-                            File file = new File(str + fileData.getPath());
-                            if (!file.exists() || file.length() != fileData.getSize()) {
-                                if(!fileData.getPath().contains("player") && !fileData.getPath().contains("playerhi") && !fileData.getPath().contains("menu") && !fileData.getPath().contains("samp")) {
-                                    if ((fileData.getPath().contains(".dxt.") && mGpuType != 1))
-                                        continue;
-                                    else if ((fileData.getPath().contains(".etc.") && mGpuType != 2))
-                                        continue;
-                                    else if ((fileData.getPath().contains(".pvr.") && mGpuType != 3))
-                                        continue;
+                                    if (isGameUpdateExists()) {
+                                        mGameStatus = UpdateActivity.GameStatus.GameUpdateRequired;
+                                    } else if (!mGameDataZipURL.isEmpty() && !isGameDataPresent()) {
+                                        mGameStatus = UpdateActivity.GameStatus.UpdateRequired;
+                                    } else {
+                                        mGameStatus = UpdateActivity.GameStatus.Updated;
+                                    }
+
+                                    setUpdateStatus(UpdateActivity.UpdateStatus.Undefined);
+                                    // notify activity
+                                    Message obtain = Message.obtain(mInHandler, 5);
+                                    obtain.getData().putString("status", mGameStatus.name());
+                                    obtain.replyTo = mMessenger;
+                                    trySend(mActivityMessenger, obtain);
+
+                                } catch (JSONException e) {
+                                    e.printStackTrace();
+                                    notifyUnknown();
                                 }
-
-                                mUpdateFiles.add(fileData.getPath());
-                                Log.d("x1y2z", "File name: " + fileData.getName());
-                                mUpdateFilesName.add(fileData.getName());
-                                Log.d("x1y2z", "File path: " + fileData.getPath());
-                                mUpdateFilesSize.add(fileData.getSize());
-                                mUpdateGameDataSize=mUpdateGameDataSize+fileData.getSize();
-                                Log.d("x1y2z", "File size: " + fileData.getSize());
                             }
-                            Log.d("x1y2z", "Data size: " + mUpdateGameDataSize);
-                        }
-                    }
+                        },
+                        new Response.ErrorListener() {
+                            @Override
+                            public void onErrorResponse(VolleyError error) {
+                                Log.d("UpdateService", "config fetch error: " + error);
+                                notifyUnknown();
+                            }
+                        }));
+    }
+
+    // -----------------------------------------------------------------------
+    // Step 2a: game data needs update → download zip + extract
+    // -----------------------------------------------------------------------
+    void startGameUpdateChecking() {
+        if (!mGameDataZipURL.isEmpty()) {
+            setUpdateStatus(UpdateActivity.UpdateStatus.DownloadGameData);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    downloadAndExtractZip();
                 }
-            }
+            }).start();
+        } else {
+            // No game data URL configured, go straight to launcher
+            Message obtain = Message.obtain(mInHandler, 1);
+            obtain.getData().putBoolean("status", true);
+            obtain.replyTo = mMessenger;
+            trySend(mActivityMessenger, obtain);
         }
     }
 
-    public void updateGame() {
+    // -----------------------------------------------------------------------
+    // Step 2b: app itself needs update → download new APK
+    // -----------------------------------------------------------------------
+    void updateGame() {
         if (isGameUpdateExists()) {
-            Log.d("UpdateService", "updateGame exists");
-            //setUpdateStatus(UpdateActivity.UpdateStatus.DownloadGame);
             downloadGame();
             return;
         }
-        Log.d("UpdateService", "updateGame done");
-        //setUpdateStatus(UpdateActivity.UpdateStatus.Undefined);
         File file = new File(getExternalFilesDir(null) + "/download/update.apk");
         Message obtain = Message.obtain(mInHandler, 2);
         obtain.getData().putBoolean("status", true);
         obtain.getData().putString("apkPath", file.getAbsolutePath());
         obtain.replyTo = mMessenger;
-        if (mActivityMessenger != null) {
-            try {
-                mActivityMessenger.send(obtain);
-            } catch (RemoteException e5) {
-                e5.printStackTrace();
-            }
-        }
-        //setUpdateStatus(UpdateActivity.UpdateStatus.Undefined);
+        trySend(mActivityMessenger, obtain);
     }
 
+    // -----------------------------------------------------------------------
+    // Download gamedata.zip then extract it
+    // -----------------------------------------------------------------------
+    private void downloadAndExtractZip() {
+        final File destDir   = getExternalFilesDir(null);
+        final File zipFile   = new File(destDir, ZIP_FILENAME);
+        final String dlDir   = destDir.getAbsolutePath();
 
-    public void startGameUpdateChecking()
-    {
-        if (!mUpdateFiles.isEmpty()) {
-            setUpdateStatus(UpdateActivity.UpdateStatus.DownloadGameData);
-            startDataUpdating();
-            return;
-        }
+        if (zipFile.exists()) zipFile.delete();
 
-        Log.d("UpdateService", "updateGameData()");
-        Message obtain = Message.obtain(this.mInHandler, 1);
-        obtain.getData().putBoolean("status", true);
-        obtain.replyTo = mMessenger;
-        if (mActivityMessenger != null) {
-            try {
-                mActivityMessenger.send(obtain);
-            } catch (RemoteException e5) {
-                e5.printStackTrace();
-            }
-        }
-
-    }
-
-    public void setUpdateStatus(UpdateActivity.UpdateStatus updateStatus) {
-        if (updateStatus.name().length() != 0 && mUpdateStatus != updateStatus) {
-            mUpdateStatus = updateStatus;
-            Message obtain = Message.obtain(mInHandler, 4);
-            obtain.getData().putString("status", mUpdateStatus.name());
-            obtain.replyTo = mMessenger;
-            Messenger messenger = mActivityMessenger;
-            if (messenger != null) {
-                try {
-                    messenger.send(obtain);
-                } catch (RemoteException e5) {
-                    e5.printStackTrace();
-                }
-            }
-        }
-    }
-
-
-    public void startDataUpdating()
-    {
-        ArrayList arrayList = new ArrayList(mUpdateFiles);
-        ArrayList arrayList1 = new ArrayList(mUpdateFilesName);
-        ArrayList arrayList2 = new ArrayList(mUpdateFilesSize);
-        mUpdateFiles.clear();
-        mUpdateFilesName.clear();
-        mUpdateFilesSize.clear();
-        Ref.IntRef intRef = new Ref.IntRef();
-        intRef.element = 0;
-        Ref.LongRef longRef1 = new Ref.LongRef();
-        longRef1.element = 0;
-        while(intRef.element<arrayList.size()) {
-            mDownloadingStatus = true;
-
-            String string = getExternalFilesDir(null) + "/" + arrayList.get(intRef.element);
-
-            //Log.d("x1y2z", "Update file path: " + string.replace((CharSequence) arrayList1.get(intRef.element), "") + ", Name:" + arrayList1.get(intRef.element));
-
-            File file = new File(getExternalFilesDir(null), string);
-            file.getParentFile().mkdirs();
-            if (file.exists()) {
-                file.delete();
-            }
-
-            Ref.LongRef longRef = new Ref.LongRef();
-            longRef.element = System.currentTimeMillis();
-
-            Log.d("x1y2z", "startDataUpdating " + mUpdateGameDataSize + " " + mUpdateGameDataSizeUpdated);
-
-            mDownloadingStatus = true;
-            PRDownloader.download("https://samp-mobile.shop/files/" + arrayList.get(intRef.element), string.replace(arrayList1.get(intRef.element).toString(), ""), String.valueOf(arrayList1.get(intRef.element))).build().setOnStartOrResumeListener(null).setOnPauseListener(null).setOnCancelListener(null).setOnProgressListener(new OnProgressListener() {
-                @Override
-                public void onProgress(Progress progress) {
-                    mDownloadingStatus = true;
-                    if(System.currentTimeMillis() - longRef.element > 100) {
-                        longRef.element = System.currentTimeMillis();
-                        Message obtain = Message.obtain(mInHandler, 4);
-                        obtain.getData().putString("status", UpdateActivity.UpdateStatus.DownloadGameData.name());
-                        obtain.getData().putBoolean("withProgress", true);
-                        obtain.getData().putLong("current", longRef1.element+progress.currentBytes);
-                        obtain.getData().putLong("total", mUpdateGameDataSize/2);
-                        obtain.getData().putString("filename", (String)arrayList1.get(intRef.element));
-                        obtain.getData().putLong("totalfiles", arrayList.size());
-                        obtain.getData().putLong("currentfile", intRef.element);
-                        if (mActivityMessenger != null) {
-                            try {
-                                mActivityMessenger.send(obtain);
-                            } catch (RemoteException e) {
-                                e.printStackTrace();
-                            }
-                        }
-                    }
-
-                }
-            }).start(new OnDownloadListener() {
-                @Override
-                public void onDownloadComplete() {
-                    mDownloadingStatus = false;
-                    longRef1.element+=(long)arrayList2.get(intRef.element);
-                    Log.d("x1y2z", "completed");
-                }
-
-                @Override
-                public void onError(Error error) {
-                    mDownloadingStatus = false;
-                    mUpdateFiles.add(String.valueOf(arrayList.get(intRef.element)));
-                    Log.d("x1y2z", "error downloadgamedata");
-                }
-            });
-
-            do {
-                try {
-                    Thread.sleep(30);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-            } while (mDownloadingStatus);
-
-
-            intRef.element++;
-
-        }
-
-        mDownloadingStatus = false;
-
-        Log.d("UpdateService", "updateGameData()");
-        Message obtain = Message.obtain(this.mInHandler, 1);
-        obtain.getData().putBoolean("status", true);
-        obtain.replyTo = mMessenger;
-        if (mActivityMessenger != null) {
-            try {
-                mActivityMessenger.send(obtain);
-            } catch (RemoteException e5) {
-                e5.printStackTrace();
-            }
-        }
-    }
-
-    public void downloadGame()
-    {
-        Log.d("UpdateService", "downloadGame");
         mDownloadingStatus = true;
 
+        PRDownloader.download(mGameDataZipURL, dlDir, ZIP_FILENAME)
+                .build()
+                .setOnProgressListener(new OnProgressListener() {
+                    @Override
+                    public void onProgress(Progress progress) {
+                        Message msg = Message.obtain(mInHandler, 4);
+                        msg.getData().putString("status",
+                                UpdateActivity.UpdateStatus.DownloadGameData.name());
+                        msg.getData().putBoolean("withProgress", true);
+                        msg.getData().putLong("current", progress.currentBytes);
+                        msg.getData().putLong("total",   progress.totalBytes);
+                        msg.getData().putString("filename", ZIP_FILENAME);
+                        msg.getData().putLong("totalfiles", 1);
+                        msg.getData().putLong("currentfile", 1);
+                        msg.replyTo = mMessenger;
+                        trySend(mActivityMessenger, msg);
+                    }
+                })
+                .start(new OnDownloadListener() {
+                    @Override
+                    public void onDownloadComplete() {
+                        mDownloadingStatus = false;
+                        // notify "extracting"
+                        sendStatusText("Extracting game data...");
+                        boolean ok = extractZip(zipFile, destDir);
+                        if (ok) {
+                            zipFile.delete();
+                            Log.d("UpdateService", "zip extracted OK");
+                        } else {
+                            Log.e("UpdateService", "zip extract failed");
+                        }
+                        // tell activity we are done
+                        Message obtain = Message.obtain(mInHandler, 1);
+                        obtain.getData().putBoolean("status", true);
+                        obtain.replyTo = mMessenger;
+                        trySend(mActivityMessenger, obtain);
+                    }
+
+                    @Override
+                    public void onError(Error error) {
+                        mDownloadingStatus = false;
+                        Log.e("UpdateService", "zip download error, retrying…");
+                        // simple retry
+                        downloadAndExtractZip();
+                    }
+                });
+    }
+
+    // -----------------------------------------------------------------------
+    // Unzip helper — extracts into destDir preserving internal paths
+    // -----------------------------------------------------------------------
+    private boolean extractZip(File zipFile, File destDir) {
+        try (ZipInputStream zis = new ZipInputStream(
+                new BufferedInputStream(new FileInputStream(zipFile)))) {
+
+            ZipEntry entry;
+            byte[] buffer = new byte[65536];
+
+            while ((entry = zis.getNextEntry()) != null) {
+                File outFile = new File(destDir, entry.getName());
+
+                // Guard against zip-slip
+                if (!outFile.getCanonicalPath().startsWith(
+                        destDir.getCanonicalPath() + File.separator)) {
+                    Log.w("UpdateService", "Skipping unsafe entry: " + entry.getName());
+                    zis.closeEntry();
+                    continue;
+                }
+
+                if (entry.isDirectory()) {
+                    outFile.mkdirs();
+                } else {
+                    outFile.getParentFile().mkdirs();
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        int len;
+                        while ((len = zis.read(buffer)) > 0) {
+                            fos.write(buffer, 0, len);
+                        }
+                    }
+                }
+                zis.closeEntry();
+
+                // Report progress by filename
+                Message msg = Message.obtain(mInHandler, 4);
+                msg.getData().putString("status",
+                        UpdateActivity.UpdateStatus.DownloadGameData.name());
+                msg.getData().putBoolean("withProgress", false);
+                msg.getData().putString("filename", entry.getName());
+                msg.replyTo = mMessenger;
+                trySend(mActivityMessenger, msg);
+            }
+            // Write sentinel so we know extraction completed successfully
+            try (FileOutputStream fos = new FileOutputStream(
+                    new File(destDir, "gamedata.ready"))) {
+                fos.write(1);
+            }
+            return true;
+        } catch (IOException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Download updated APK
+    // -----------------------------------------------------------------------
+    public void downloadGame() {
+        mDownloadingStatus = true;
         File file = new File(getExternalFilesDir(null) + "/download/update.apk");
-        if (file.exists()) {
-            file.delete();
-        }
+        if (file.exists()) file.delete();
 
-        Ref.LongRef longRef = new Ref.LongRef();
-        longRef.element = System.currentTimeMillis();
-
-        mDownloadingStatus = true;
-        PRDownloader.download(mUpdateGameURL, getExternalFilesDir(null) + "/download", "update.apk").build().setOnStartOrResumeListener(null).setOnPauseListener(null).setOnCancelListener(null).setOnProgressListener(new OnProgressListener() {
-            @Override
-            public void onProgress(Progress progress) {
-                mDownloadingStatus = true;
-                if(System.currentTimeMillis() - longRef.element > 100) {
-                    longRef.element = System.currentTimeMillis();
-                    Message obtain = Message.obtain(mInHandler, 4);
-                    obtain.getData().putString("status", UpdateActivity.UpdateStatus.DownloadGame.name());
-                    obtain.getData().putBoolean("withProgress", true);
-                    obtain.getData().putLong("current", progress.currentBytes);
-                    obtain.getData().putLong("total", progress.totalBytes);
-                    obtain.getData().putString("filename", "update.apk");
-                    obtain.getData().putLong("totalfiles", 1);
-                    obtain.getData().putLong("currentfile", 1);
-                    if (mActivityMessenger != null) {
-                        try {
-                            mActivityMessenger.send(obtain);
-                        } catch (RemoteException e) {
-                            e.printStackTrace();
-                        }
+        PRDownloader.download(mUpdateGameURL,
+                        getExternalFilesDir(null) + "/download", "update.apk")
+                .build()
+                .setOnProgressListener(new OnProgressListener() {
+                    @Override
+                    public void onProgress(Progress progress) {
+                        Message msg = Message.obtain(mInHandler, 4);
+                        msg.getData().putString("status",
+                                UpdateActivity.UpdateStatus.DownloadGame.name());
+                        msg.getData().putBoolean("withProgress", true);
+                        msg.getData().putLong("current", progress.currentBytes);
+                        msg.getData().putLong("total",   progress.totalBytes);
+                        msg.getData().putString("filename", "update.apk");
+                        msg.getData().putLong("totalfiles", 1);
+                        msg.getData().putLong("currentfile", 1);
+                        msg.replyTo = mMessenger;
+                        trySend(mActivityMessenger, msg);
                     }
-                }
-
-            }
-        }).start(new OnDownloadListener() {
-            @Override
-            public void onDownloadComplete() {
-                Message obtain = Message.obtain(UpdateService.this.mInHandler, 2);
-                obtain.getData().putBoolean("status", true);
-                obtain.getData().putString("apkPath", file.getAbsolutePath());
-                obtain.replyTo = mMessenger;
-                if (mActivityMessenger != null) {
-                    try {
-                        mActivityMessenger.send(obtain);
-                    } catch (RemoteException e5) {
-                        e5.printStackTrace();
+                })
+                .start(new OnDownloadListener() {
+                    @Override
+                    public void onDownloadComplete() {
+                        mDownloadingStatus = false;
+                        Message obtain = Message.obtain(mInHandler, 2);
+                        obtain.getData().putBoolean("status", true);
+                        obtain.getData().putString("apkPath", file.getAbsolutePath());
+                        obtain.replyTo = mMessenger;
+                        trySend(mActivityMessenger, obtain);
+                        setUpdateStatus(UpdateActivity.UpdateStatus.Undefined);
                     }
-                }
-                setUpdateStatus(UpdateActivity.UpdateStatus.Undefined);
-                mDownloadingStatus = false;
-                Log.d("x1y2z", "completed");
-            }
 
-            @Override
-            public void onError(Error error) {
-                mDownloadingStatus = false;
-                downloadGame();
-                Log.d("x1y2z", "error downloadgame");
-            }
-        });
+                    @Override
+                    public void onError(Error error) {
+                        mDownloadingStatus = false;
+                        downloadGame(); // retry
+                    }
+                });
+    }
 
-        do {
-            try {
-                Thread.sleep(30);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
-        } while (mDownloadingStatus);
+    // -----------------------------------------------------------------------
+    // Helpers
+    // -----------------------------------------------------------------------
 
-        mDownloadingStatus = false;
+    /**
+     * Check whether game data is already present.
+     * We use a sentinel file "gamedata.ready" written after a successful
+     * extraction — delete this file to force a re-download.
+     */
+    private boolean isGameDataPresent() {
+        File sentinel = new File(getExternalFilesDir(null), "gamedata.ready");
+        return sentinel.exists();
     }
 
     public boolean isGameUpdateExists() {
-        PackageInfo packageInfo = null;
         try {
-            packageInfo = getPackageManager().getPackageInfo("com.samp.mobile", PackageManager.GET_ACTIVITIES);
+            PackageInfo pi = getPackageManager()
+                    .getPackageInfo("com.samp.mobile", PackageManager.GET_ACTIVITIES);
+            return pi.versionCode != mUpdateVersion;
         } catch (PackageManager.NameNotFoundException e) {
             e.printStackTrace();
+            return false;
         }
-        Log.d("x1y2z", "isGameUpdateExists -> currentVersion " + packageInfo.versionCode + " | mUpdateVersion " + this.mUpdateVersion);
-        return packageInfo.versionCode == this.mUpdateVersion ? false:true;
     }
 
-    private void sendLoadingScreen(boolean unpacking, String filename, long current, long total) {
-        new Thread(new Runnable() {
-            public void run() {
-                Message obtain = Message.obtain(UpdateService.this.mInHandler, 4);
-                obtain.getData().putString("status", UpdateActivity.UpdateStatus.CheckUpdate.name());
-                obtain.getData().putBoolean("withProgress", true);
-                obtain.getData().putString("filename", filename);
-                obtain.getData().putBoolean("unpacking", unpacking);
-                obtain.getData().putLong("current", current);
-                obtain.getData().putLong("total", total);
-                obtain.replyTo = mMessenger;
-                if (mActivityMessenger != null) {
-                    try {
-                        mActivityMessenger.send(obtain);
-                    } catch (RemoteException e5) {
-                        e5.printStackTrace();
-                    }
-                }
-            }
-        }).start();
+    public void setUpdateStatus(UpdateActivity.UpdateStatus status) {
+        if (mUpdateStatus == status) return;
+        mUpdateStatus = status;
+        Message obtain = Message.obtain(mInHandler, 4);
+        obtain.getData().putString("status", mUpdateStatus.name());
+        obtain.replyTo = mMessenger;
+        trySend(mActivityMessenger, obtain);
     }
 
+    private void notifyUnknown() {
+        mGameStatus = UpdateActivity.GameStatus.Unknown;
+        Message obtain = Message.obtain(mInHandler, 5);
+        obtain.getData().putString("status", mGameStatus.name());
+        obtain.replyTo = mMessenger;
+        trySend(mActivityMessenger, obtain);
+    }
 
+    private void sendStatusText(String text) {
+        Message msg = Message.obtain(mInHandler, 4);
+        msg.getData().putString("status",
+                UpdateActivity.UpdateStatus.DownloadGameData.name());
+        msg.getData().putBoolean("withProgress", false);
+        msg.getData().putString("filename", text);
+        msg.replyTo = mMessenger;
+        trySend(mActivityMessenger, msg);
+    }
+
+    private void trySend(Messenger target, Message msg) {
+        if (target == null) return;
+        try { target.send(msg); } catch (RemoteException e) { e.printStackTrace(); }
+    }
 }
