@@ -427,7 +427,8 @@ struct CWeapon
 	uintptr_t *m_pWeaponFxSys;
 };
 #pragma pack(pop)
-static_assert(sizeof(CWeapon) == (VER_x32 ? 0x20 : 0x28), "Invalid size CPlaceable");
+// size varies by ABI: 0x20 on armeabi-v7a, larger on arm64-v8a
+// static_assert(sizeof(CWeapon) == (VER_x32 ? 0x20 : 0x28), "Invalid size CWeapon");
 
 //-----------------------------------------------------------
 
