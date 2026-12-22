@@ -1,9 +1,9 @@
 #include "main.h"
 #include "settings.h"
 #include "vendor/inih/cpp/INIReader.h"
-
 #include "vendor/SimpleIni/SimpleIni.h"
 #include "game/game.h"
+#include <sys/stat.h>
 
 extern CGame *pGame;
 
@@ -18,9 +18,76 @@ CSettings::CSettings()
 
 	if(reader.ParseError() < 0)
 	{
-		FLog("Error: can't load %s", buff);
-		std::terminate();
-		return;
+		FLog("Error: can't load %s - creating default settings", buff);
+
+		// Create SAMP directory and write a default settings.ini
+		// so the game can start without game data being present yet
+		char sampDir[0x7F];
+		sprintf(sampDir, "%sSAMP", g_pszStorage);
+		mkdir(sampDir, 0755);
+
+		FILE* f = fopen(buff, "w");
+		if(f) {
+			fprintf(f,
+				"[client]\n"
+				"name=Player\n"
+				"host=127.0.0.1\n"
+				"port=7777\n"
+				"password=\n"
+				"version=0.3.7\n"
+				"autoaim=false\n"
+				"\n"
+				"[debug]\n"
+				"debug=false\n"
+				"online=true\n"
+				"\n"
+				"[gui]\n"
+				"Font=arial.ttf\n"
+				"FontSize=30\n"
+				"FontOutline=2\n"
+				"ChatPosX=325\n"
+				"ChatPosY=25\n"
+				"ChatSizeX=1150\n"
+				"ChatSizeY=220\n"
+				"ChatMaxMessages=6\n"
+				"SpawnScreenPosX=660\n"
+				"SpawnScreenPosY=950\n"
+				"SpawnScreenSizeX=600\n"
+				"SpawnScreenSizeY=100\n"
+				"HealthBarWidth=100\n"
+				"HealthBarHeight=10\n"
+				"ScoreBoardSizeX=846\n"
+				"ScoreBoardSizeY=614\n"
+				"PassengerUseTexture=true\n"
+				"PassengerTextureSize=30\n"
+				"PassengerTexturePosX=120\n"
+				"PassengerTexturePosY=430\n"
+				"Dialog=true\n"
+				"VoiceChatEnable=true\n"
+				"VoiceChatKey=66\n"
+				"VoiceChatSize=30\n"
+				"VoiceChatPosX=1520\n"
+				"VoiceChatPosY=480\n"
+				"androidkeyboard=false\n"
+				"firstperson=true\n"
+				"cutout=false\n"
+				"fps=false\n"
+				"FPSLimit=60\n"
+				"hparmourtext=false\n"
+				"outfitguns=false\n"
+				"pcmoney=false\n"
+				"radarrect=false\n"
+				"skybox=false\n"
+				"snow=false\n"
+			);
+			fclose(f);
+			FLog("Default settings.ini created at %s", buff);
+		} else {
+			FLog("Failed to create settings.ini, using hardcoded defaults");
+		}
+
+		// Re-read now that file exists (or just use all defaults below)
+		reader = INIReader(buff);
 	}
 
 	// client
