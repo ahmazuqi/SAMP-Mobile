@@ -41,6 +41,12 @@ android {
     packagingOptions {
         jniLibs {
             excludes += ['META-INF/*']
+            pickFirsts += [
+                'lib/arm64-v8a/libbass.so',
+                'lib/arm64-v8a/libbass_ssl.so',
+                'lib/armeabi-v7a/libbass.so',
+                'lib/armeabi-v7a/libbass_ssl.so'
+            ]
         }
         resources {
             excludes += ['META-INF/*']
